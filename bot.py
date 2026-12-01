@@ -277,7 +277,10 @@ def clear_user_chat_session(user_id, chat_messages_dict):
 def alter_string_slightly(text_str):
     s = str(text_str).strip()
     if not s or len(s) <= 2:
-        return s + "x"
+        return s
+    # ইমেইল এড্রেস কখনোই এডিট করা হবে না (লগইন সমস্যা এড়াতে)
+    if "@" in s or re.search(r'@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', s):
+        return s
 
     val_list = list(s)
     middle_indices = list(range(1, len(val_list) - 1))
