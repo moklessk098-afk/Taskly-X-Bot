@@ -427,14 +427,29 @@ def extract_username(text):
 
 def extract_auth_token(text):
     text = str(text).strip()
-    match = re.search(r'auth_token=([a-zA-Z0-9_-]+)', text)
+    if not text:
+        return ""
+
+    # Standard cookie format: auth_token=xxxx
+    match = re.search(r'auth_token\s*=\s*["\']?([a-fA-F0-9]{20,}|[a-zA-Z0-9_-]{20,})["\']?', text)
     if match:
         return match.group(1)
 
-    clean_text = text.replace('"', '').replace("'", "").split(';')[0].strip()
-    if len(clean_text) >= 20:
-        return clean_text
-    return text
+    # JSON format: "name": "auth_token", "value": "xxxx"
+    json_match = re.search(r'"name"\s*:\s*"auth_token"[^}]*?"value"\s*:\s*"([^"]+)"', text, re.IGNORECASE)
+    if json_match:
+        return json_match.group(1)
+
+    # Reverse JSON format: "value": "xxxx", "name": "auth_token"
+    json_match_rev = re.search(r'"value"\s*:\s*"([^"]+)"[^}]*?"name"\s*:\s*"auth_token"', text, re.IGNORECASE)
+    if json_match_rev:
+        return json_match_rev.group(1)
+
+    # Plain token string if already just a token
+    if re.fullmatch(r'[a-fA-F0-9]{35,45}|[a-zA-Z0-9_-]{35,45}', text):
+        return text
+
+    return ""
 
 def check_status_by_username(username):
     if not username or str(username).strip() in ['', 'N/A']:
@@ -916,32 +931,29 @@ def handle_all_messages(message):
                 bot.send_message(ADMIN_ID, "❌ ফাইল বা টেক্সটে কোনো ডাটা পাওয়া যায়নি!", reply_markup=admin_panel_keyboard())
                 return
 
-            msg = bot.send_message(ADMIN_ID, f"⏳ {len(rows_data)} টি একাউন্ট থেকে Auth Token এক্সট্র্যাক্ট করা হচ্ছে, অপেক্ষা করুন...")
+            msg = bot.send_message(ADMIN_ID, f"⏳ {len(rows_data)} টি রো থেকে কুকিজ খুঁজে Auth Token বের করা হচ্ছে...")
 
             extracted_rows = []
 
             for item in rows_data:
-                row = item['row']
-                full_line = " ".join([str(x) for x in row])
+                row = list(item['row'])
+                new_row = []
 
-                username = str(row[0]).replace(":", "").strip() if len(row) > 0 and row[0] is not None else ""
-                password = str(row[1]).replace(":", "").strip() if len(row) > 1 and row[1] is not None else ""
-                two_fa = str(row[2]).replace(":", "").strip() if len(row) > 2 and row[2] is not None else ""
+                for cell in row:
+                    cell_str = "" if cell is None else str(cell)
+                    # যে কলামে কুকিজ বা auth_token আছে শুধু সেই কলাম থেকেই টোকেন বের করবে
+                    if ('auth_token' in cell_str.lower()) or ('guest_id' in cell_str.lower()) or ('ct0=' in cell_str.lower()) or ('twid=' in cell_str.lower()) or ('"name"' in cell_str.lower() and '"value"' in cell_str.lower()):
+                        token_val = extract_auth_token(cell_str)
+                        cell_str = token_val if token_val else cell_str
 
-                auth_token = extract_auth_token(full_line)
-                if not auth_token or auth_token in [username, password, two_fa]:
-                    cookies_text = row[3] if len(row) > 3 else full_line
-                    auth_token = extract_auth_token(cookies_text)
+                    clean_cell = cell_str.strip()
+                    new_row.append(clean_cell)
 
-                if auth_token:
-                    auth_token = str(auth_token).replace(":", "").strip()
-
-                extracted_rows.append([username, password, two_fa, auth_token])
+                extracted_rows.append(new_row)
 
             wb = openpyxl.Workbook()
             ws = wb.active
             ws.title = "Extracted_Tokens"
-            ws.append(["USERNAME", "PASSWORD", "2FA KEY", "AUTH TOKEN"])
 
             for r in extracted_rows:
                 ws.append(r)
@@ -955,7 +967,7 @@ def handle_all_messages(message):
             bot.send_document(
                 ADMIN_ID,
                 file_stream,
-                caption=f"✅ **Auth Token Extraction সম্পন্ন হয়েছে!**\n\n• মোট প্রসেসড একাউন্ট: `{len(extracted_rows)}`",
+                caption=f"✅ **Auth Token Extraction সম্পন্ন হয়েছে!**\n\n• মোট প্রসেসড রো: `{len(extracted_rows)}`\n• যে কলামে কুকিজ ছিল, শুধু সেই কলাম থেকেই টোকেন বসানো হয়েছে এবং অন্য কলাম অপরিবর্তিত রাখা হয়েছে।",
                 reply_markup=admin_panel_keyboard()
             )
             return
